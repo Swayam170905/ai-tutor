@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>AI Tutor</title>
+    <style>
+        :root { color: #192637; background: #f1f5f8; font-family: system-ui, sans-serif; }
+        body { margin: 0; }
+        main { max-width: 760px; margin: 2.5rem auto; padding: 0 1rem; }
+        h1 { margin: 0 0 1.25rem; font-size: 2.25rem; letter-spacing: -0.05em; }
+        label { display: block; font-weight: 650; margin-bottom: .4rem; }
+        button, input { font: inherit; }
+        button {
+            background: #155063; color: white; border: 0; border-radius: .5rem;
+            padding: .6rem 1rem; cursor: pointer;
+        }
+        button:disabled { opacity: .5; cursor: default; }
+        .row { display: flex; gap: .55rem; align-items: center; }
+        input { min-width: 0; flex: 1; }
+        .upload, #log {
+            background: white; border: 1px solid #cbd6df; border-radius: .8rem;
+            padding: 1rem;
+        }
+        #st { margin: .6rem 0 0; color: #415369; }
+        #log { margin: .9rem 0; min-height: 15rem; max-height: 52vh; overflow: auto; }
+        #log:empty::before { content: "Your conversation will appear here."; color: #415369; }
+        #q { padding: .55rem; border: 1px solid #9aabbb; border-radius: .5rem; }
+        .user { font-weight: 650; margin: .5rem 0; }
+        .answer { background: #eaf3f5; border-radius: .6rem; padding: .8rem; margin: .5rem 0 1rem; }
+        .answer p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .answer figure { margin: .8rem 0 0; }
+        .answer img { display: block; max-width: 100%; max-height: 250px; border-radius: .4rem; }
+        .answer figcaption, .answer small { display: block; margin-top: .35rem; color: #415369; }
+        .error, #st.error { color: #942627; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>AI Tutor</h1>
+        <form id="upload" class="upload">
+            <label for="f">Chapter PDF</label>
+            <div class="row">
+                <input type="file" id="f" accept=".pdf,application/pdf" required>
+                <button id="up" type="submit">Upload</button>
+            </div>
+            <p id="st" role="status">Upload a chapter PDF to start.</p>
+        </form>
+        <div id="log" role="log" aria-label="Conversation"></div>
+        <form id="ask">
+            <label for="q">Ask about the chapter</label>
+            <div class="row">
+                <input id="q" maxlength="500" minlength="2" required disabled>
+                <button id="go" type="submit" disabled>Send</button>
+            </div>
+        </form>
+    </main>
+    <script>
+        const $ = id => document.getElementById(id);
+        const log = $('log');
+        const file = $('f');
+        const question = $('q');
+        const status = $('st');
+        let topic = null;
+        let busy = false;
+
+        function updateControls(isBusy) {
+            busy = isBusy;
+            $('up').disabled = file.disabled = busy;
+            question.disabled = $('go').disabled = busy || !topic;
+        }
+
+        function append(parent, tag, text, className = '') {
+            const child = document.createElement(tag);
+            child.className = className;
+            child.textContent = text;
+            parent.appendChild(child);
+            return child;
+        }
+
+        async function request(path, options) {
+            const response = await fetch(path, options);
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                const detail = result.detail;
+                const message = typeof detail === 'string' ? detail : detail?.[0]?.msg;
+                throw new Error(message || `Request failed (${response.status}). Try again.`);
+            }
+            return result;
+        }
+
+        $('upload').addEventListener('submit', async event => {
+            event.preventDefault();
+            if (busy || !file.files[0]) return;
+            const data = new FormData();
+            data.append('file', file.files[0]);
+            updateControls(true);
+            status.className = '';
+            status.textContent = 'Reading and indexing the PDF…';
+
+            try {
+                const result = await request('/upload', {method: 'POST', body: data});
+                topic = result.topicId;
+                log.replaceChildren();
+                question.value = '';
+                status.textContent = `Ready · ${result.pages} pages · ${result.chunks} chunks`;
+            } catch (error) {
+                status.className = 'error';
+                status.textContent = error.message;
+            } finally {
+                updateControls(false);
+            }
+        });
+
+        $('ask').addEventListener('submit', async event => {
+            event.preventDefault();
+            if (busy || !topic) return;
+            const text = question.value.trim();
+            if (text.length < 2) {
+                question.setCustomValidity('Enter at least two characters.');
+                question.reportValidity();
+                return;
+            }
+
+            updateControls(true);
+            question.value = '';
+            append(log, 'div', 'You: ' + text, 'user');
+            const card = append(log, 'article', '', 'answer');
+            const reply = append(card, 'p', 'Looking in the chapter…');
+            card.scrollIntoView({block: 'nearest'});
+
+            try {
+                const result = await request('/chat', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({topicId: topic, question: text})
+                });
+                reply.textContent = result.answer;
+
+                if (result.image) {
+                    const figure = append(card, 'figure', '');
+                    const diagram = append(figure, 'img', '');
+                    diagram.src = result.image.url;
+                    diagram.alt = result.image.title;
+                    append(figure, 'figcaption', result.image.title);
+                }
+
+                const pages = [...new Set(result.sources.flatMap(source => source.pages))];
+                pages.sort((a, b) => a - b);
+                if (pages.length) append(card, 'small', 'Retrieved from PDF pages ' + pages.join(', '));
+            } catch (error) {
+                reply.className = 'error';
+                reply.textContent = error.message;
+                question.value = text;
+            } finally {
+                updateControls(false);
+                question.focus({preventScroll: true});
+                card.scrollIntoView({block: 'start'});
+            }
+        });
+
+        question.addEventListener('input', () => question.setCustomValidity(''));
+    </script>
+</body>
+</html>
