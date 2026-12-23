@@ -4,6 +4,10 @@ Upload a text-based chapter PDF, ask a question, and get a short answer grounded
 
 ![The tutor displaying a school-bell answer and its diagram](docs/tutor-demo.jpg)
 
+## Demo video
+
+[View the AI Tutor screen recording](docs/ai-tutor-demo.mov)
+
 ## Run locally
 
 You need Python 3.12 or 3.13 and [Ollama](https://ollama.com/download). The project was tested on macOS with Python 3.13 and Ollama 0.40.18.
